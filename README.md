@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/michaellandi/eventmapr/actions/workflows/ci.yml/badge.svg)](https://github.com/michaellandi/eventmapr/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/github/license/michaellandi/eventmapr)](LICENSE)
-[![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4)](src/EventMapr/EventMapr.csproj)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](src/EventMapr/EventMapr.csproj)
 
 ## What is EventMapr?
 EventMapr is a tool for displaying real-time eventing data on a map.  It consists of a map front-end, powered by MapBox (https://www.mapbox.com/), and a back-end API which can be used to push event-data to the map.
@@ -51,7 +51,7 @@ curl -XPOST http://localhost:5000/api/event -H "content-type:application/json" -
 | `GET`  | `/api/configuration` | Returns the current server configuration as JSON |
 
 ## Running from Source
-EventMapr targets `net8.0`. Run it from source with the [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) (8.0.428, the version pinned in `global.json`):
+EventMapr targets `net10.0`. Run it from source with the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) (10.0.405, the version pinned in `global.json`):
 ```
 cd src/EventMapr
 dotnet run
@@ -60,7 +60,7 @@ dotnet run
 The app listens on port 5000. Swagger is at [http://localhost:5000/swagger](http://localhost:5000/swagger).
 
 ## Running from Docker
-Build the image from this repository. The Dockerfile uses `mcr.microsoft.com/dotnet/sdk:8.0` to publish and `mcr.microsoft.com/dotnet/aspnet:8.0` to run. The container listens on port 5000.
+Build the image from this repository. The Dockerfile uses `mcr.microsoft.com/dotnet/sdk:10.0` to publish and `mcr.microsoft.com/dotnet/aspnet:10.0` to run. The container listens on port 5000.
 
 ```
 docker build -t eventmapr -f src/EventMapr/Dockerfile src/EventMapr

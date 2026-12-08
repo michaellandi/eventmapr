@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build-env
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build-env
 
 WORKDIR /app
 COPY . ./
@@ -6,7 +6,7 @@ COPY . ./
 RUN dotnet restore EventMapr.csproj
 RUN dotnet publish EventMapr.csproj -c Release -o out --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:8.0
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 
 WORKDIR /app
 COPY --from=build-env /app/out .
