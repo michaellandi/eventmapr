@@ -24,38 +24,77 @@ jobs:
           node --check src/EventMapr/wwwroot/maprapi.js
           node --check src/EventMapr/wwwroot/mock-maprapi.js
 
-      # .NET Core 2.1 links against OpenSSL 1.1. Current GitHub runners ship OpenSSL 3 only.
-      - name: Install OpenSSL 1.1
-        run: |
-          curl -fsSL -o /tmp/libssl1.1.deb \
-            https://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb
-          sudo dpkg -i /tmp/libssl1.1.deb
-
-      # The 2.1 host fail-fasts when it cannot load a compatible ICU.
-      - name: Configure .NET Core 2.1 host
-        run: |
-          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
-          echo "DOTNET_CLI_TELEMETRY_OPTOUT=1" >> "$GITHUB_ENV"
-          echo "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1" >> "$GITHUB_ENV"
-
-      - name: Setup .NET Core 2.1 SDK
+      - name: Setup .NET 8 SDK
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 2.1.818
+          dotnet-version: 8.0.428
 
       - name: Restore
         run: dotnet restore EventMapr.sln
-        env:
-          # OpenSSL 1.1 rejects the system OpenSSL 3 config (provider modules).
-          OPENSSL_CONF: /dev/null
 
       - name: Build
         run: dotnet build EventMapr.sln --configuration Release --no-restore -warnaserror
-        env:
-          OPENSSL_CONF: /dev/null
 
-      # There is no test project. Publish checks that the Release build produces a runnable output.
+      # There is no test project. Publish, then hit the running app.
       - name: Publish
         run: dotnet publish src/EventMapr/EventMapr.csproj --configuration Release --no-restore --output ./artifacts -warnaserror
-        env:
-          OPENSSL_CONF: /dev/null
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          # Content root is the process working directory, so run from the publish folder.
+          cd artifacts
+          ASPNETCORE_ENVIRONMENT=Production dotnet EventMapr.dll > /tmp/eventmapr.log 2>&1 &
+          echo $! > /tmp/eventmapr.pid
+          cleanup() { kill "$(cat /tmp/eventmapr.pid)" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:5000/api/configuration -o /tmp/eventmapr-config.json; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo 'server did not become ready' >&2
+            cat /tmp/eventmapr.log >&2
+            exit 1
+          fi
+          python3 -c 'import json; d=json.load(open("/tmp/eventmapr-config.json")); assert "apiKey" in d["map"]; assert "lineDuration" in d["map"]; assert "event1" in d["types"]; assert any(s["name"]=="ny" for s in d["sites"]); print("configuration ok")'
+          curl -fsS -o /dev/null http://127.0.0.1:5000/swagger/index.html
+          curl -fsS -o /dev/null http://127.0.0.1:5000/lib/signalr/dist/browser/signalr.js
+          curl -fsS -o /dev/null -X POST http://127.0.0.1:5000/api/event -H 'content-type: application/json' -d '{"siteId":"ny","typeId":"event1","latitude":40.76,"longitude":-111.89}'
+          curl -fsS -X POST 'http://127.0.0.1:5000/mapHub/negotiate?negotiateVersion=1' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "connectionId" in d; print("negotiate ok")'
+
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t eventmapr:ci -f src/EventMapr/Dockerfile src/EventMapr
+
+      - name: Smoke test image
+        run: |
+          set -euo pipefail
+          docker run -d --name eventmapr -p 5000:5000 eventmapr:ci
+          cleanup() { docker logs eventmapr || true; docker rm -f eventmapr >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:5000/api/configuration -o /tmp/eventmapr-config.json; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo 'container did not become ready' >&2
+            exit 1
+          fi
+          python3 -c 'import json; d=json.load(open("/tmp/eventmapr-config.json")); assert "apiKey" in d["map"]; assert "event1" in d["types"]; print("container configuration ok")'
+          curl -fsS -o /dev/null -X POST http://127.0.0.1:5000/api/event -H 'content-type: application/json' -d '{"typeId":"event1","latitude":40.76,"longitude":-111.89}'
+          curl -fsS -X POST 'http://127.0.0.1:5000/mapHub/negotiate?negotiateVersion=1' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "connectionId" in d; print("container negotiate ok")'

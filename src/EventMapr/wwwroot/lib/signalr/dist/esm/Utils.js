@@ -1,78 +1,103 @@
-// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
-import * as tslib_1 from "tslib";
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
 import { LogLevel } from "./ILogger";
 import { NullLogger } from "./Loggers";
-var Arg = /** @class */ (function () {
-    function Arg() {
-    }
-    Arg.isRequired = function (val, name) {
+// Version token that will be replaced by the prepack command
+/** The version of the SignalR client. */
+export const VERSION = "8.0.29";
+/** @private */
+export class Arg {
+    static isRequired(val, name) {
         if (val === null || val === undefined) {
-            throw new Error("The '" + name + "' argument is required.");
+            throw new Error(`The '${name}' argument is required.`);
         }
-    };
-    Arg.isIn = function (val, values, name) {
+    }
+    static isNotEmpty(val, name) {
+        if (!val || val.match(/^\s*$/)) {
+            throw new Error(`The '${name}' argument should not be empty.`);
+        }
+    }
+    static isIn(val, values, name) {
         // TypeScript enums have keys for **both** the name and the value of each enum member on the type itself.
         if (!(val in values)) {
-            throw new Error("Unknown " + name + " value: " + val + ".");
+            throw new Error(`Unknown ${name} value: ${val}.`);
         }
-    };
-    return Arg;
-}());
-export { Arg };
+    }
+}
+/** @private */
+export class Platform {
+    // react-native has a window but no document so we should check both
+    static get isBrowser() {
+        return !Platform.isNode && typeof window === "object" && typeof window.document === "object";
+    }
+    // WebWorkers don't have a window object so the isBrowser check would fail
+    static get isWebWorker() {
+        return !Platform.isNode && typeof self === "object" && "importScripts" in self;
+    }
+    // react-native has a window but no document
+    static get isReactNative() {
+        return !Platform.isNode && typeof window === "object" && typeof window.document === "undefined";
+    }
+    // Node apps shouldn't have a window object, but WebWorkers don't either
+    // so we need to check for both WebWorker and window
+    static get isNode() {
+        return typeof process !== "undefined" && process.release && process.release.name === "node";
+    }
+}
+/** @private */
 export function getDataDetail(data, includeContent) {
-    var length = null;
-    if (data instanceof ArrayBuffer) {
-        length = "Binary data of length " + data.byteLength;
+    let detail = "";
+    if (isArrayBuffer(data)) {
+        detail = `Binary data of length ${data.byteLength}`;
         if (includeContent) {
-            length += ". Content: '" + formatArrayBuffer(data) + "'";
+            detail += `. Content: '${formatArrayBuffer(data)}'`;
         }
     }
     else if (typeof data === "string") {
-        length = "String data of length " + data.length;
+        detail = `String data of length ${data.length}`;
         if (includeContent) {
-            length += ". Content: '" + data + "'.";
+            detail += `. Content: '${data}'`;
         }
     }
-    return length;
+    return detail;
 }
+/** @private */
 export function formatArrayBuffer(data) {
-    var view = new Uint8Array(data);
+    const view = new Uint8Array(data);
     // Uint8Array.map only supports returning another Uint8Array?
-    var str = "";
-    view.forEach(function (num) {
-        var pad = num < 16 ? "0" : "";
-        str += "0x" + pad + num.toString(16) + " ";
+    let str = "";
+    view.forEach((num) => {
+        const pad = num < 16 ? "0" : "";
+        str += `0x${pad}${num.toString(16)} `;
     });
     // Trim of trailing space.
     return str.substr(0, str.length - 1);
 }
-export function sendMessage(logger, transportName, httpClient, url, accessTokenFactory, content, logMessageContent) {
-    return tslib_1.__awaiter(this, void 0, void 0, function () {
-        var headers, token, response, _a;
-        return tslib_1.__generator(this, function (_b) {
-            switch (_b.label) {
-                case 0: return [4 /*yield*/, accessTokenFactory()];
-                case 1:
-                    token = _b.sent();
-                    if (token) {
-                        headers = (_a = {},
-                            _a["Authorization"] = "Bearer " + token,
-                            _a);
-                    }
-                    logger.log(LogLevel.Trace, "(" + transportName + " transport) sending data. " + getDataDetail(content, logMessageContent) + ".");
-                    return [4 /*yield*/, httpClient.post(url, {
-                            content: content,
-                            headers: headers,
-                        })];
-                case 2:
-                    response = _b.sent();
-                    logger.log(LogLevel.Trace, "(" + transportName + " transport) request complete. Response status: " + response.statusCode + ".");
-                    return [2 /*return*/];
-            }
-        });
-    });
+// Also in signalr-protocol-msgpack/Utils.ts
+/** @private */
+export function isArrayBuffer(val) {
+    return val && typeof ArrayBuffer !== "undefined" &&
+        (val instanceof ArrayBuffer ||
+            // Sometimes we get an ArrayBuffer that doesn't satisfy instanceof
+            (val.constructor && val.constructor.name === "ArrayBuffer"));
 }
+/** @private */
+export async function sendMessage(logger, transportName, httpClient, url, content, options) {
+    const headers = {};
+    const [name, value] = getUserAgentHeader();
+    headers[name] = value;
+    logger.log(LogLevel.Trace, `(${transportName} transport) sending data. ${getDataDetail(content, options.logMessageContent)}.`);
+    const responseType = isArrayBuffer(content) ? "arraybuffer" : "text";
+    const response = await httpClient.post(url, {
+        content,
+        headers: { ...headers, ...options.headers },
+        responseType,
+        timeout: options.timeout,
+        withCredentials: options.withCredentials,
+    });
+    logger.log(LogLevel.Trace, `(${transportName} transport) request complete. Response status: ${response.statusCode}.`);
+}
+/** @private */
 export function createLogger(logger) {
     if (logger === undefined) {
         return new ConsoleLogger(LogLevel.Information);
@@ -80,87 +105,144 @@ export function createLogger(logger) {
     if (logger === null) {
         return NullLogger.instance;
     }
-    if (logger.log) {
+    if (logger.log !== undefined) {
         return logger;
     }
     return new ConsoleLogger(logger);
 }
-var Subject = /** @class */ (function () {
-    function Subject(cancelCallback) {
-        this.observers = [];
-        this.cancelCallback = cancelCallback;
+/** @private */
+export class SubjectSubscription {
+    constructor(subject, observer) {
+        this._subject = subject;
+        this._observer = observer;
     }
-    Subject.prototype.next = function (item) {
-        for (var _i = 0, _a = this.observers; _i < _a.length; _i++) {
-            var observer = _a[_i];
-            observer.next(item);
-        }
-    };
-    Subject.prototype.error = function (err) {
-        for (var _i = 0, _a = this.observers; _i < _a.length; _i++) {
-            var observer = _a[_i];
-            if (observer.error) {
-                observer.error(err);
-            }
-        }
-    };
-    Subject.prototype.complete = function () {
-        for (var _i = 0, _a = this.observers; _i < _a.length; _i++) {
-            var observer = _a[_i];
-            if (observer.complete) {
-                observer.complete();
-            }
-        }
-    };
-    Subject.prototype.subscribe = function (observer) {
-        this.observers.push(observer);
-        return new SubjectSubscription(this, observer);
-    };
-    return Subject;
-}());
-export { Subject };
-var SubjectSubscription = /** @class */ (function () {
-    function SubjectSubscription(subject, observer) {
-        this.subject = subject;
-        this.observer = observer;
-    }
-    SubjectSubscription.prototype.dispose = function () {
-        var index = this.subject.observers.indexOf(this.observer);
+    dispose() {
+        const index = this._subject.observers.indexOf(this._observer);
         if (index > -1) {
-            this.subject.observers.splice(index, 1);
+            this._subject.observers.splice(index, 1);
         }
-        if (this.subject.observers.length === 0) {
-            this.subject.cancelCallback().catch(function (_) { });
+        if (this._subject.observers.length === 0 && this._subject.cancelCallback) {
+            this._subject.cancelCallback().catch((_) => { });
         }
-    };
-    return SubjectSubscription;
-}());
-export { SubjectSubscription };
-var ConsoleLogger = /** @class */ (function () {
-    function ConsoleLogger(minimumLogLevel) {
-        this.minimumLogLevel = minimumLogLevel;
     }
-    ConsoleLogger.prototype.log = function (logLevel, message) {
-        if (logLevel >= this.minimumLogLevel) {
+}
+/** @private */
+export class ConsoleLogger {
+    constructor(minimumLogLevel) {
+        this._minLevel = minimumLogLevel;
+        this.out = console;
+    }
+    log(logLevel, message) {
+        if (logLevel >= this._minLevel) {
+            const msg = `[${new Date().toISOString()}] ${LogLevel[logLevel]}: ${message}`;
             switch (logLevel) {
                 case LogLevel.Critical:
                 case LogLevel.Error:
-                    console.error(LogLevel[logLevel] + ": " + message);
+                    this.out.error(msg);
                     break;
                 case LogLevel.Warning:
-                    console.warn(LogLevel[logLevel] + ": " + message);
+                    this.out.warn(msg);
                     break;
                 case LogLevel.Information:
-                    console.info(LogLevel[logLevel] + ": " + message);
+                    this.out.info(msg);
                     break;
                 default:
                     // console.debug only goes to attached debuggers in Node, so we use console.log for Trace and Debug
-                    console.log(LogLevel[logLevel] + ": " + message);
+                    this.out.log(msg);
                     break;
             }
         }
-    };
-    return ConsoleLogger;
-}());
-export { ConsoleLogger };
+    }
+}
+/** @private */
+export function getUserAgentHeader() {
+    let userAgentHeaderName = "X-SignalR-User-Agent";
+    if (Platform.isNode) {
+        userAgentHeaderName = "User-Agent";
+    }
+    return [userAgentHeaderName, constructUserAgent(VERSION, getOsName(), getRuntime(), getRuntimeVersion())];
+}
+/** @private */
+export function constructUserAgent(version, os, runtime, runtimeVersion) {
+    // Microsoft SignalR/[Version] ([Detailed Version]; [Operating System]; [Runtime]; [Runtime Version])
+    let userAgent = "Microsoft SignalR/";
+    const majorAndMinor = version.split(".");
+    userAgent += `${majorAndMinor[0]}.${majorAndMinor[1]}`;
+    userAgent += ` (${version}; `;
+    if (os && os !== "") {
+        userAgent += `${os}; `;
+    }
+    else {
+        userAgent += "Unknown OS; ";
+    }
+    userAgent += `${runtime}`;
+    if (runtimeVersion) {
+        userAgent += `; ${runtimeVersion}`;
+    }
+    else {
+        userAgent += "; Unknown Runtime Version";
+    }
+    userAgent += ")";
+    return userAgent;
+}
+// eslint-disable-next-line spaced-comment
+/*#__PURE__*/ function getOsName() {
+    if (Platform.isNode) {
+        switch (process.platform) {
+            case "win32":
+                return "Windows NT";
+            case "darwin":
+                return "macOS";
+            case "linux":
+                return "Linux";
+            default:
+                return process.platform;
+        }
+    }
+    else {
+        return "";
+    }
+}
+// eslint-disable-next-line spaced-comment
+/*#__PURE__*/ function getRuntimeVersion() {
+    if (Platform.isNode) {
+        return process.versions.node;
+    }
+    return undefined;
+}
+function getRuntime() {
+    if (Platform.isNode) {
+        return "NodeJS";
+    }
+    else {
+        return "Browser";
+    }
+}
+/** @private */
+export function getErrorString(e) {
+    if (e.stack) {
+        return e.stack;
+    }
+    else if (e.message) {
+        return e.message;
+    }
+    return `${e}`;
+}
+/** @private */
+export function getGlobalThis() {
+    // globalThis is semi-new and not available in Node until v12
+    if (typeof globalThis !== "undefined") {
+        return globalThis;
+    }
+    if (typeof self !== "undefined") {
+        return self;
+    }
+    if (typeof window !== "undefined") {
+        return window;
+    }
+    if (typeof global !== "undefined") {
+        return global;
+    }
+    throw new Error("could not find global");
+}
 //# sourceMappingURL=Utils.js.map

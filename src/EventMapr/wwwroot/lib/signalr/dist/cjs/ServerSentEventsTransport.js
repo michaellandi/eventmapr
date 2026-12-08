@@ -1,108 +1,107 @@
 "use strict";
-// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
 Object.defineProperty(exports, "__esModule", { value: true });
-var tslib_1 = require("tslib");
-var ILogger_1 = require("./ILogger");
-var ITransport_1 = require("./ITransport");
-var Utils_1 = require("./Utils");
-var ServerSentEventsTransport = /** @class */ (function () {
-    function ServerSentEventsTransport(httpClient, accessTokenFactory, logger, logMessageContent) {
-        this.httpClient = httpClient;
-        this.accessTokenFactory = accessTokenFactory || (function () { return null; });
-        this.logger = logger;
-        this.logMessageContent = logMessageContent;
+exports.ServerSentEventsTransport = void 0;
+const ILogger_1 = require("./ILogger");
+const ITransport_1 = require("./ITransport");
+const Utils_1 = require("./Utils");
+/** @private */
+class ServerSentEventsTransport {
+    constructor(httpClient, accessToken, logger, options) {
+        this._httpClient = httpClient;
+        this._accessToken = accessToken;
+        this._logger = logger;
+        this._options = options;
+        this.onreceive = null;
+        this.onclose = null;
     }
-    ServerSentEventsTransport.prototype.connect = function (url, transferFormat) {
-        return tslib_1.__awaiter(this, void 0, void 0, function () {
-            var _this = this;
-            var token;
-            return tslib_1.__generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        Utils_1.Arg.isRequired(url, "url");
-                        Utils_1.Arg.isRequired(transferFormat, "transferFormat");
-                        Utils_1.Arg.isIn(transferFormat, ITransport_1.TransferFormat, "transferFormat");
-                        if (typeof (EventSource) === "undefined") {
-                            throw new Error("'EventSource' is not supported in your environment.");
+    async connect(url, transferFormat) {
+        Utils_1.Arg.isRequired(url, "url");
+        Utils_1.Arg.isRequired(transferFormat, "transferFormat");
+        Utils_1.Arg.isIn(transferFormat, ITransport_1.TransferFormat, "transferFormat");
+        this._logger.log(ILogger_1.LogLevel.Trace, "(SSE transport) Connecting.");
+        // set url before accessTokenFactory because this._url is only for send and we set the auth header instead of the query string for send
+        this._url = url;
+        if (this._accessToken) {
+            url += (url.indexOf("?") < 0 ? "?" : "&") + `access_token=${encodeURIComponent(this._accessToken)}`;
+        }
+        return new Promise((resolve, reject) => {
+            let opened = false;
+            if (transferFormat !== ITransport_1.TransferFormat.Text) {
+                reject(new Error("The Server-Sent Events transport only supports the 'Text' transfer format"));
+                return;
+            }
+            let eventSource;
+            if (Utils_1.Platform.isBrowser || Utils_1.Platform.isWebWorker) {
+                eventSource = new this._options.EventSource(url, { withCredentials: this._options.withCredentials });
+            }
+            else {
+                // Non-browser passes cookies via the dictionary
+                const cookies = this._httpClient.getCookieString(url);
+                const headers = {};
+                headers.Cookie = cookies;
+                const [name, value] = (0, Utils_1.getUserAgentHeader)();
+                headers[name] = value;
+                eventSource = new this._options.EventSource(url, { withCredentials: this._options.withCredentials, headers: { ...headers, ...this._options.headers } });
+            }
+            try {
+                eventSource.onmessage = (e) => {
+                    if (this.onreceive) {
+                        try {
+                            this._logger.log(ILogger_1.LogLevel.Trace, `(SSE transport) data received. ${(0, Utils_1.getDataDetail)(e.data, this._options.logMessageContent)}.`);
+                            this.onreceive(e.data);
                         }
-                        this.logger.log(ILogger_1.LogLevel.Trace, "(SSE transport) Connecting");
-                        return [4 /*yield*/, this.accessTokenFactory()];
-                    case 1:
-                        token = _a.sent();
-                        if (token) {
-                            url += (url.indexOf("?") < 0 ? "?" : "&") + ("access_token=" + encodeURIComponent(token));
+                        catch (error) {
+                            this._close(error);
+                            return;
                         }
-                        this.url = url;
-                        return [2 /*return*/, new Promise(function (resolve, reject) {
-                                var opened = false;
-                                if (transferFormat !== ITransport_1.TransferFormat.Text) {
-                                    reject(new Error("The Server-Sent Events transport only supports the 'Text' transfer format"));
-                                }
-                                var eventSource = new EventSource(url, { withCredentials: true });
-                                try {
-                                    eventSource.onmessage = function (e) {
-                                        if (_this.onreceive) {
-                                            try {
-                                                _this.logger.log(ILogger_1.LogLevel.Trace, "(SSE transport) data received. " + Utils_1.getDataDetail(e.data, _this.logMessageContent) + ".");
-                                                _this.onreceive(e.data);
-                                            }
-                                            catch (error) {
-                                                if (_this.onclose) {
-                                                    _this.onclose(error);
-                                                }
-                                                return;
-                                            }
-                                        }
-                                    };
-                                    eventSource.onerror = function (e) {
-                                        var error = new Error(e.message || "Error occurred");
-                                        if (opened) {
-                                            _this.close(error);
-                                        }
-                                        else {
-                                            reject(error);
-                                        }
-                                    };
-                                    eventSource.onopen = function () {
-                                        _this.logger.log(ILogger_1.LogLevel.Information, "SSE connected to " + _this.url);
-                                        _this.eventSource = eventSource;
-                                        opened = true;
-                                        resolve();
-                                    };
-                                }
-                                catch (e) {
-                                    return Promise.reject(e);
-                                }
-                            })];
-                }
-            });
+                    }
+                };
+                // @ts-ignore: not using event on purpose
+                eventSource.onerror = (e) => {
+                    // EventSource doesn't give any useful information about server side closes.
+                    if (opened) {
+                        this._close();
+                    }
+                    else {
+                        reject(new Error("EventSource failed to connect. The connection could not be found on the server,"
+                            + " either the connection ID is not present on the server, or a proxy is refusing/buffering the connection."
+                            + " If you have multiple servers check that sticky sessions are enabled."));
+                    }
+                };
+                eventSource.onopen = () => {
+                    this._logger.log(ILogger_1.LogLevel.Information, `SSE connected to ${this._url}`);
+                    this._eventSource = eventSource;
+                    opened = true;
+                    resolve();
+                };
+            }
+            catch (e) {
+                reject(e);
+                return;
+            }
         });
-    };
-    ServerSentEventsTransport.prototype.send = function (data) {
-        return tslib_1.__awaiter(this, void 0, void 0, function () {
-            return tslib_1.__generator(this, function (_a) {
-                if (!this.eventSource) {
-                    return [2 /*return*/, Promise.reject(new Error("Cannot send until the transport is connected"))];
-                }
-                return [2 /*return*/, Utils_1.sendMessage(this.logger, "SSE", this.httpClient, this.url, this.accessTokenFactory, data, this.logMessageContent)];
-            });
-        });
-    };
-    ServerSentEventsTransport.prototype.stop = function () {
-        this.close();
+    }
+    async send(data) {
+        if (!this._eventSource) {
+            return Promise.reject(new Error("Cannot send until the transport is connected"));
+        }
+        return (0, Utils_1.sendMessage)(this._logger, "SSE", this._httpClient, this._url, data, this._options);
+    }
+    stop() {
+        this._close();
         return Promise.resolve();
-    };
-    ServerSentEventsTransport.prototype.close = function (e) {
-        if (this.eventSource) {
-            this.eventSource.close();
-            this.eventSource = null;
+    }
+    _close(e) {
+        if (this._eventSource) {
+            this._eventSource.close();
+            this._eventSource = undefined;
             if (this.onclose) {
                 this.onclose(e);
             }
         }
-    };
-    return ServerSentEventsTransport;
-}());
+    }
+}
 exports.ServerSentEventsTransport = ServerSentEventsTransport;
 //# sourceMappingURL=ServerSentEventsTransport.js.map

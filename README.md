@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/michaellandi/eventmapr/actions/workflows/ci.yml/badge.svg)](https://github.com/michaellandi/eventmapr/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/github/license/michaellandi/eventmapr)](LICENSE)
-[![.NET Core 2.1](https://img.shields.io/badge/.NET%20Core-2.1-512BD4)](src/EventMapr/EventMapr.csproj)
+[![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4)](src/EventMapr/EventMapr.csproj)
 
 ## What is EventMapr?
 EventMapr is a tool for displaying real-time eventing data on a map.  It consists of a map front-end, powered by MapBox (https://www.mapbox.com/), and a back-end API which can be used to push event-data to the map.
@@ -51,20 +51,29 @@ curl -XPOST http://localhost:5000/api/event -H "content-type:application/json" -
 | `GET`  | `/api/configuration` | Returns the current server configuration as JSON |
 
 ## Running from Source
-EventMapr targets `netcoreapp2.1`. Run it from source with the [.NET Core 2.1 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/2.1) (2.1.818, the version pinned in `global.json`):
+EventMapr targets `net8.0`. Run it from source with the [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) (8.0.428, the version pinned in `global.json`):
 ```
 cd src/EventMapr
 dotnet run
 ```
 
+The app listens on port 5000. Swagger is at [http://localhost:5000/swagger](http://localhost:5000/swagger).
+
 ## Running from Docker
-EventMapr can be run from the hosted docker image `michaellandi/eventmapr`.  It is recommended that you map a configuration file to the container instance to override the supplied configuration.  EventMapr will automatically load any configuration file specified by the `EVENTMAPR_CONFIG_PATH` environment variable.
-
-By default EventMapr will host itself on port 5000 within the container.
+Build the image from this repository. The Dockerfile uses `mcr.microsoft.com/dotnet/sdk:8.0` to publish and `mcr.microsoft.com/dotnet/aspnet:8.0` to run. The container listens on port 5000.
 
 ```
-docker run -d -e EVENTMAPR_CONFIG_PATH=/etc/eventmapr/eventmapr.json -v ~/eventmapr/:/etc/eventmapr -p 5000:5000 michaellandi/eventmapr:latest
+docker build -t eventmapr -f src/EventMapr/Dockerfile src/EventMapr
+docker run -d --name eventmapr -p 5000:5000 eventmapr
 ```
+
+To override configuration, mount a JSON file and set `EVENTMAPR_CONFIG_PATH`. EventMapr loads that file on top of `appsettings.json`.
+
+```
+docker run -d --name eventmapr -e EVENTMAPR_CONFIG_PATH=/etc/eventmapr/eventmapr.json -v ~/eventmapr/:/etc/eventmapr -p 5000:5000 eventmapr
+```
+
+The image previously published as `michaellandi/eventmapr:latest` is the .NET Core 2.1 build from 2019. This repository does not publish a replacement image; build the one above.
 
 ## Configuration
 Many configuration options are available and can be overridden.  See the default configuration file [src/EventMapr/appsettings.json](src/EventMapr/appsettings.json).

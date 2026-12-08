@@ -1,224 +1,187 @@
 "use strict";
-// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
 Object.defineProperty(exports, "__esModule", { value: true });
-var tslib_1 = require("tslib");
-var AbortController_1 = require("./AbortController");
-var Errors_1 = require("./Errors");
-var ILogger_1 = require("./ILogger");
-var ITransport_1 = require("./ITransport");
-var Utils_1 = require("./Utils");
-var SHUTDOWN_TIMEOUT = 5 * 1000;
+exports.LongPollingTransport = void 0;
+const AbortController_1 = require("./AbortController");
+const Errors_1 = require("./Errors");
+const ILogger_1 = require("./ILogger");
+const ITransport_1 = require("./ITransport");
+const Utils_1 = require("./Utils");
 // Not exported from 'index', this type is internal.
-var LongPollingTransport = /** @class */ (function () {
-    function LongPollingTransport(httpClient, accessTokenFactory, logger, logMessageContent, shutdownTimeout) {
-        this.httpClient = httpClient;
-        this.accessTokenFactory = accessTokenFactory || (function () { return null; });
-        this.logger = logger;
-        this.pollAbort = new AbortController_1.AbortController();
-        this.logMessageContent = logMessageContent;
-        this.shutdownTimeout = shutdownTimeout || SHUTDOWN_TIMEOUT;
+/** @private */
+class LongPollingTransport {
+    // This is an internal type, not exported from 'index' so this is really just internal.
+    get pollAborted() {
+        return this._pollAbort.aborted;
     }
-    Object.defineProperty(LongPollingTransport.prototype, "pollAborted", {
-        // This is an internal type, not exported from 'index' so this is really just internal.
-        get: function () {
-            return this.pollAbort.aborted;
-        },
-        enumerable: true,
-        configurable: true
-    });
-    LongPollingTransport.prototype.connect = function (url, transferFormat) {
-        return tslib_1.__awaiter(this, void 0, void 0, function () {
-            var pollOptions, token, closeError, pollUrl, response;
-            return tslib_1.__generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        Utils_1.Arg.isRequired(url, "url");
-                        Utils_1.Arg.isRequired(transferFormat, "transferFormat");
-                        Utils_1.Arg.isIn(transferFormat, ITransport_1.TransferFormat, "transferFormat");
-                        this.url = url;
-                        this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Connecting");
-                        if (transferFormat === ITransport_1.TransferFormat.Binary && (typeof new XMLHttpRequest().responseType !== "string")) {
-                            // This will work if we fix: https://github.com/aspnet/SignalR/issues/742
-                            throw new Error("Binary protocols over XmlHttpRequest not implementing advanced features are not supported.");
-                        }
-                        pollOptions = {
-                            abortSignal: this.pollAbort.signal,
-                            headers: {},
-                            timeout: 90000,
-                        };
-                        if (transferFormat === ITransport_1.TransferFormat.Binary) {
-                            pollOptions.responseType = "arraybuffer";
-                        }
-                        return [4 /*yield*/, this.accessTokenFactory()];
-                    case 1:
-                        token = _a.sent();
-                        this.updateHeaderToken(pollOptions, token);
-                        pollUrl = url + "&_=" + Date.now();
-                        this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) polling: " + pollUrl);
-                        return [4 /*yield*/, this.httpClient.get(pollUrl, pollOptions)];
-                    case 2:
-                        response = _a.sent();
-                        if (response.statusCode !== 200) {
-                            this.logger.log(ILogger_1.LogLevel.Error, "(LongPolling transport) Unexpected response code: " + response.statusCode);
-                            // Mark running as false so that the poll immediately ends and runs the close logic
-                            closeError = new Errors_1.HttpError(response.statusText, response.statusCode);
-                            this.running = false;
-                        }
-                        else {
-                            this.running = true;
-                        }
-                        this.poll(this.url, pollOptions, closeError);
-                        return [2 /*return*/, Promise.resolve()];
-                }
-            });
-        });
-    };
-    LongPollingTransport.prototype.updateHeaderToken = function (request, token) {
-        if (token) {
-            // tslint:disable-next-line:no-string-literal
-            request.headers["Authorization"] = "Bearer " + token;
-            return;
+    constructor(httpClient, logger, options) {
+        this._httpClient = httpClient;
+        this._logger = logger;
+        this._pollAbort = new AbortController_1.AbortController();
+        this._options = options;
+        this._running = false;
+        this.onreceive = null;
+        this.onclose = null;
+    }
+    async connect(url, transferFormat) {
+        Utils_1.Arg.isRequired(url, "url");
+        Utils_1.Arg.isRequired(transferFormat, "transferFormat");
+        Utils_1.Arg.isIn(transferFormat, ITransport_1.TransferFormat, "transferFormat");
+        this._url = url;
+        this._logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Connecting.");
+        // Allow binary format on Node and Browsers that support binary content (indicated by the presence of responseType property)
+        if (transferFormat === ITransport_1.TransferFormat.Binary &&
+            (typeof XMLHttpRequest !== "undefined" && typeof new XMLHttpRequest().responseType !== "string")) {
+            throw new Error("Binary protocols over XmlHttpRequest not implementing advanced features are not supported.");
         }
-        // tslint:disable-next-line:no-string-literal
-        if (request.headers["Authorization"]) {
-            // tslint:disable-next-line:no-string-literal
-            delete request.headers["Authorization"];
+        const [name, value] = (0, Utils_1.getUserAgentHeader)();
+        const headers = { [name]: value, ...this._options.headers };
+        const pollOptions = {
+            abortSignal: this._pollAbort.signal,
+            headers,
+            timeout: 100000,
+            withCredentials: this._options.withCredentials,
+        };
+        if (transferFormat === ITransport_1.TransferFormat.Binary) {
+            pollOptions.responseType = "arraybuffer";
         }
-    };
-    LongPollingTransport.prototype.poll = function (url, pollOptions, closeError) {
-        return tslib_1.__awaiter(this, void 0, void 0, function () {
-            var token, pollUrl, response, e_1;
-            return tslib_1.__generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        _a.trys.push([0, , 8, 9]);
-                        _a.label = 1;
-                    case 1:
-                        if (!this.running) return [3 /*break*/, 7];
-                        return [4 /*yield*/, this.accessTokenFactory()];
-                    case 2:
-                        token = _a.sent();
-                        this.updateHeaderToken(pollOptions, token);
-                        _a.label = 3;
-                    case 3:
-                        _a.trys.push([3, 5, , 6]);
-                        pollUrl = url + "&_=" + Date.now();
-                        this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) polling: " + pollUrl);
-                        return [4 /*yield*/, this.httpClient.get(pollUrl, pollOptions)];
-                    case 4:
-                        response = _a.sent();
-                        if (response.statusCode === 204) {
-                            this.logger.log(ILogger_1.LogLevel.Information, "(LongPolling transport) Poll terminated by server");
-                            this.running = false;
-                        }
-                        else if (response.statusCode !== 200) {
-                            this.logger.log(ILogger_1.LogLevel.Error, "(LongPolling transport) Unexpected response code: " + response.statusCode);
-                            // Unexpected status code
-                            closeError = new Errors_1.HttpError(response.statusText, response.statusCode);
-                            this.running = false;
+        // Make initial long polling request
+        // Server uses first long polling request to finish initializing connection and it returns without data
+        const pollUrl = `${url}&_=${Date.now()}`;
+        this._logger.log(ILogger_1.LogLevel.Trace, `(LongPolling transport) polling: ${pollUrl}.`);
+        const response = await this._httpClient.get(pollUrl, pollOptions);
+        if (response.statusCode !== 200) {
+            this._logger.log(ILogger_1.LogLevel.Error, `(LongPolling transport) Unexpected response code: ${response.statusCode}.`);
+            // Mark running as false so that the poll immediately ends and runs the close logic
+            this._closeError = new Errors_1.HttpError(response.statusText || "", response.statusCode);
+            this._running = false;
+        }
+        else {
+            this._running = true;
+        }
+        this._receiving = this._poll(this._url, pollOptions);
+    }
+    async _poll(url, pollOptions) {
+        try {
+            while (this._running) {
+                try {
+                    const pollUrl = `${url}&_=${Date.now()}`;
+                    this._logger.log(ILogger_1.LogLevel.Trace, `(LongPolling transport) polling: ${pollUrl}.`);
+                    const response = await this._httpClient.get(pollUrl, pollOptions);
+                    if (response.statusCode === 204) {
+                        this._logger.log(ILogger_1.LogLevel.Information, "(LongPolling transport) Poll terminated by server.");
+                        this._running = false;
+                    }
+                    else if (response.statusCode !== 200) {
+                        this._logger.log(ILogger_1.LogLevel.Error, `(LongPolling transport) Unexpected response code: ${response.statusCode}.`);
+                        // Unexpected status code
+                        this._closeError = new Errors_1.HttpError(response.statusText || "", response.statusCode);
+                        this._running = false;
+                    }
+                    else {
+                        // Process the response
+                        if (response.content) {
+                            this._logger.log(ILogger_1.LogLevel.Trace, `(LongPolling transport) data received. ${(0, Utils_1.getDataDetail)(response.content, this._options.logMessageContent)}.`);
+                            if (this.onreceive) {
+                                this.onreceive(response.content);
+                            }
                         }
                         else {
-                            // Process the response
-                            if (response.content) {
-                                this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) data received. " + Utils_1.getDataDetail(response.content, this.logMessageContent));
-                                if (this.onreceive) {
-                                    this.onreceive(response.content);
-                                }
-                            }
-                            else {
-                                // This is another way timeout manifest.
-                                this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Poll timed out, reissuing.");
-                            }
+                            // This is another way timeout manifest.
+                            this._logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Poll timed out, reissuing.");
                         }
-                        return [3 /*break*/, 6];
-                    case 5:
-                        e_1 = _a.sent();
-                        if (!this.running) {
-                            // Log but disregard errors that occur after we were stopped by DELETE
-                            this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Poll errored after shutdown: " + e_1.message);
+                    }
+                }
+                catch (e) {
+                    if (!this._running) {
+                        // Log but disregard errors that occur after stopping
+                        this._logger.log(ILogger_1.LogLevel.Trace, `(LongPolling transport) Poll errored after shutdown: ${e.message}`);
+                    }
+                    else {
+                        if (e instanceof Errors_1.TimeoutError) {
+                            // Ignore timeouts and reissue the poll.
+                            this._logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Poll timed out, reissuing.");
                         }
                         else {
-                            if (e_1 instanceof Errors_1.TimeoutError) {
-                                // Ignore timeouts and reissue the poll.
-                                this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Poll timed out, reissuing.");
-                            }
-                            else {
-                                // Close the connection with the error as the result.
-                                closeError = e_1;
-                                this.running = false;
-                            }
+                            // Close the connection with the error as the result.
+                            this._closeError = e;
+                            this._running = false;
                         }
-                        return [3 /*break*/, 6];
-                    case 6: return [3 /*break*/, 1];
-                    case 7: return [3 /*break*/, 9];
-                    case 8:
-                        // Indicate that we've stopped so the shutdown timer doesn't get registered.
-                        this.stopped = true;
-                        // Clean up the shutdown timer if it was registered
-                        if (this.shutdownTimer) {
-                            clearTimeout(this.shutdownTimer);
-                        }
-                        // Fire our onclosed event
-                        if (this.onclose) {
-                            this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Firing onclose event. Error: " + (closeError || "<undefined>"));
-                            this.onclose(closeError);
-                        }
-                        this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Transport finished.");
-                        return [7 /*endfinally*/];
-                    case 9: return [2 /*return*/];
+                    }
                 }
-            });
-        });
-    };
-    LongPollingTransport.prototype.send = function (data) {
-        return tslib_1.__awaiter(this, void 0, void 0, function () {
-            return tslib_1.__generator(this, function (_a) {
-                if (!this.running) {
-                    return [2 /*return*/, Promise.reject(new Error("Cannot send until the transport is connected"))];
+            }
+        }
+        finally {
+            this._logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Polling complete.");
+            // We will reach here with pollAborted==false when the server returned a response causing the transport to stop.
+            // If pollAborted==true then client initiated the stop and the stop method will raise the close event after DELETE is sent.
+            if (!this.pollAborted) {
+                this._raiseOnClose();
+            }
+        }
+    }
+    async send(data) {
+        if (!this._running) {
+            return Promise.reject(new Error("Cannot send until the transport is connected"));
+        }
+        return (0, Utils_1.sendMessage)(this._logger, "LongPolling", this._httpClient, this._url, data, this._options);
+    }
+    async stop() {
+        this._logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Stopping polling.");
+        // Tell receiving loop to stop, abort any current request, and then wait for it to finish
+        this._running = false;
+        this._pollAbort.abort();
+        try {
+            await this._receiving;
+            // Send DELETE to clean up long polling on the server
+            this._logger.log(ILogger_1.LogLevel.Trace, `(LongPolling transport) sending DELETE request to ${this._url}.`);
+            const headers = {};
+            const [name, value] = (0, Utils_1.getUserAgentHeader)();
+            headers[name] = value;
+            const deleteOptions = {
+                headers: { ...headers, ...this._options.headers },
+                timeout: this._options.timeout,
+                withCredentials: this._options.withCredentials,
+            };
+            let error;
+            try {
+                await this._httpClient.delete(this._url, deleteOptions);
+            }
+            catch (err) {
+                error = err;
+            }
+            if (error) {
+                if (error instanceof Errors_1.HttpError) {
+                    if (error.statusCode === 404) {
+                        this._logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) A 404 response was returned from sending a DELETE request.");
+                    }
+                    else {
+                        this._logger.log(ILogger_1.LogLevel.Trace, `(LongPolling transport) Error sending a DELETE request: ${error}`);
+                    }
                 }
-                return [2 /*return*/, Utils_1.sendMessage(this.logger, "LongPolling", this.httpClient, this.url, this.accessTokenFactory, data, this.logMessageContent)];
-            });
-        });
-    };
-    LongPollingTransport.prototype.stop = function () {
-        return tslib_1.__awaiter(this, void 0, void 0, function () {
-            var _this = this;
-            var deleteOptions, token, response;
-            return tslib_1.__generator(this, function (_a) {
-                switch (_a.label) {
-                    case 0:
-                        _a.trys.push([0, , 3, 4]);
-                        this.running = false;
-                        this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) sending DELETE request to " + this.url + ".");
-                        deleteOptions = {
-                            headers: {},
-                        };
-                        return [4 /*yield*/, this.accessTokenFactory()];
-                    case 1:
-                        token = _a.sent();
-                        this.updateHeaderToken(deleteOptions, token);
-                        return [4 /*yield*/, this.httpClient.delete(this.url, deleteOptions)];
-                    case 2:
-                        response = _a.sent();
-                        this.logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) DELETE request accepted.");
-                        return [3 /*break*/, 4];
-                    case 3:
-                        // Abort the poll after the shutdown timeout if the server doesn't stop the poll.
-                        if (!this.stopped) {
-                            this.shutdownTimer = setTimeout(function () {
-                                _this.logger.log(ILogger_1.LogLevel.Warning, "(LongPolling transport) server did not terminate after DELETE request, canceling poll.");
-                                // Abort any outstanding poll
-                                _this.pollAbort.abort();
-                            }, this.shutdownTimeout);
-                        }
-                        return [7 /*endfinally*/];
-                    case 4: return [2 /*return*/];
-                }
-            });
-        });
-    };
-    return LongPollingTransport;
-}());
+            }
+            else {
+                this._logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) DELETE request accepted.");
+            }
+        }
+        finally {
+            this._logger.log(ILogger_1.LogLevel.Trace, "(LongPolling transport) Stop finished.");
+            // Raise close event here instead of in polling
+            // It needs to happen after the DELETE request is sent
+            this._raiseOnClose();
+        }
+    }
+    _raiseOnClose() {
+        if (this.onclose) {
+            let logMessage = "(LongPolling transport) Firing onclose event.";
+            if (this._closeError) {
+                logMessage += " Error: " + this._closeError;
+            }
+            this._logger.log(ILogger_1.LogLevel.Trace, logMessage);
+            this.onclose(this._closeError);
+        }
+    }
+}
 exports.LongPollingTransport = LongPollingTransport;
 //# sourceMappingURL=LongPollingTransport.js.map
