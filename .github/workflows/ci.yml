@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # First-party map scripts only. The vendored SignalR client is not linted.
+      - name: Syntax-check front-end scripts
+        run: |
+          node --check src/EventMapr/wwwroot/mapr.js
+          node --check src/EventMapr/wwwroot/maprapi.js
+          node --check src/EventMapr/wwwroot/mock-maprapi.js
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.405
+
+      - name: Restore
+        run: dotnet restore EventMapr.sln
+
+      - name: Build
+        run: dotnet build EventMapr.sln --configuration Release --no-restore -warnaserror
+
+      # There is no test project. Publish, then hit the running app.
+      - name: Publish
+        run: dotnet publish src/EventMapr/EventMapr.csproj --configuration Release --no-restore --output ./artifacts -warnaserror
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          # Content root is the process working directory, so run from the publish folder.
+          cd artifacts
+          ASPNETCORE_ENVIRONMENT=Production dotnet EventMapr.dll > /tmp/eventmapr.log 2>&1 &
+          echo $! > /tmp/eventmapr.pid
+          cleanup() { kill "$(cat /tmp/eventmapr.pid)" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:5000/api/configuration -o /tmp/eventmapr-config.json; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo 'server did not become ready' >&2
+            cat /tmp/eventmapr.log >&2
+            exit 1
+          fi
+          python3 -c 'import json; d=json.load(open("/tmp/eventmapr-config.json")); assert "apiKey" in d["map"]; assert "lineDuration" in d["map"]; assert "event1" in d["types"]; assert any(s["name"]=="ny" for s in d["sites"]); print("configuration ok")'
+          curl -fsS -o /dev/null http://127.0.0.1:5000/swagger/index.html
+          curl -fsS -o /dev/null http://127.0.0.1:5000/lib/signalr/dist/browser/signalr.js
+          curl -fsS -o /dev/null -X POST http://127.0.0.1:5000/api/event -H 'content-type: application/json' -d '{"siteId":"ny","typeId":"event1","latitude":40.76,"longitude":-111.89}'
+          curl -fsS -X POST 'http://127.0.0.1:5000/mapHub/negotiate?negotiateVersion=1' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "connectionId" in d; print("negotiate ok")'
+
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t eventmapr:ci -f src/EventMapr/Dockerfile src/EventMapr
+
+      - name: Smoke test image
+        run: |
+          set -euo pipefail
+          docker run -d --name eventmapr -p 5000:5000 eventmapr:ci
+          cleanup() { docker logs eventmapr || true; docker rm -f eventmapr >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:5000/api/configuration -o /tmp/eventmapr-config.json; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo 'container did not become ready' >&2
+            exit 1
+          fi
+          python3 -c 'import json; d=json.load(open("/tmp/eventmapr-config.json")); assert "apiKey" in d["map"]; assert "event1" in d["types"]; print("container configuration ok")'
+          curl -fsS -o /dev/null -X POST http://127.0.0.1:5000/api/event -H 'content-type: application/json' -d '{"typeId":"event1","latitude":40.76,"longitude":-111.89}'
+          curl -fsS -X POST 'http://127.0.0.1:5000/mapHub/negotiate?negotiateVersion=1' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "connectionId" in d; print("container negotiate ok")'

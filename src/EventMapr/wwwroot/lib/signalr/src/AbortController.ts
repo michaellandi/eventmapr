@@ -1,18 +1,19 @@
-// Copyright (c) .NET Foundation. All rights reserved.
-// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
 
 // Rough polyfill of https://developer.mozilla.org/en-US/docs/Web/API/AbortController
 // We don't actually ever use the API being polyfilled, we always use the polyfill because
 // it's a very new API right now.
 
 // Not exported from index.
+/** @private */
 export class AbortController implements AbortSignal {
-    private isAborted: boolean = false;
-    public onabort: () => void;
+    private _isAborted: boolean = false;
+    public onabort: (() => void) | null = null;
 
-    public abort() {
-        if (!this.isAborted) {
-            this.isAborted = true;
+    public abort(): void {
+        if (!this._isAborted) {
+            this._isAborted = true;
             if (this.onabort) {
                 this.onabort();
             }
@@ -24,7 +25,7 @@ export class AbortController implements AbortSignal {
     }
 
     get aborted(): boolean {
-        return this.isAborted;
+        return this._isAborted;
     }
 }
 
@@ -33,5 +34,5 @@ export interface AbortSignal {
     /** Indicates if the request has been aborted. */
     aborted: boolean;
     /** Set this to a handler that will be invoked when the request is aborted. */
-    onabort: () => void;
+    onabort: (() => void) | null;
 }

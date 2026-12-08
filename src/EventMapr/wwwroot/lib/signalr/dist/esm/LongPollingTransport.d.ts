@@ -1,25 +1,24 @@
 import { HttpClient } from "./HttpClient";
 import { ILogger } from "./ILogger";
 import { ITransport, TransferFormat } from "./ITransport";
+import { IHttpConnectionOptions } from "./IHttpConnectionOptions";
+/** @private */
 export declare class LongPollingTransport implements ITransport {
-    private readonly httpClient;
-    private readonly accessTokenFactory;
-    private readonly logger;
-    private readonly logMessageContent;
-    private url;
-    private pollXhr;
-    private pollAbort;
-    private shutdownTimer;
-    private shutdownTimeout;
-    private running;
-    private stopped;
-    readonly pollAborted: boolean;
-    constructor(httpClient: HttpClient, accessTokenFactory: () => string | Promise<string>, logger: ILogger, logMessageContent: boolean, shutdownTimeout?: number);
+    private readonly _httpClient;
+    private readonly _logger;
+    private readonly _options;
+    private readonly _pollAbort;
+    private _url?;
+    private _running;
+    private _receiving?;
+    private _closeError?;
+    onreceive: ((data: string | ArrayBuffer) => void) | null;
+    onclose: ((error?: Error | unknown) => void) | null;
+    get pollAborted(): boolean;
+    constructor(httpClient: HttpClient, logger: ILogger, options: IHttpConnectionOptions);
     connect(url: string, transferFormat: TransferFormat): Promise<void>;
-    private updateHeaderToken(request, token);
-    private poll(url, pollOptions, closeError);
+    private _poll;
     send(data: any): Promise<void>;
     stop(): Promise<void>;
-    onreceive: (data: string | ArrayBuffer) => void;
-    onclose: (error?: Error) => void;
+    private _raiseOnClose;
 }
