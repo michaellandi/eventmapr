@@ -1,9 +1,15 @@
 # EventMapr
 
+[![CI](https://github.com/michaellandi/eventmapr/actions/workflows/ci.yml/badge.svg)](https://github.com/michaellandi/eventmapr/actions/workflows/ci.yml)
+[![MIT License](https://img.shields.io/github/license/michaellandi/eventmapr)](LICENSE)
+[![.NET Core 2.1](https://img.shields.io/badge/.NET%20Core-2.1-512BD4)](src/EventMapr/EventMapr.csproj)
+
 ## What is EventMapr?
 EventMapr is a tool for displaying real-time eventing data on a map.  It consists of a map front-end, powered by MapBox (https://www.mapbox.com/), and a back-end API which can be used to push event-data to the map.
 
-![Event Map](https://github.com/michaellandi/eventmapr/raw/master/docs/map-all.gif)
+![Animated map of the United States showing line events to sites and marker events at their origins](docs/map-all.gif)
+
+*Overview: line events travel from a geo-point to a site, and marker events pulse at a geo-point.*
 
 ## Event Types
 EventMapr works by pushing events from a back-end API to a front-end map via SignalR.  EventMapr supports two types of events:
@@ -19,8 +25,10 @@ Example CURL:
 ```
 curl -XPOST http://localhost:5000/api/event -H "content-type:application/json" -d '{"siteId":"ny","typeId":"event1","latitude":40.7608,"longitude":-111.8910}'
 ```
-Example Map:
-![Line Event Map](https://github.com/michaellandi/eventmapr/raw/master/docs/map-line.gif)
+
+![Animated map drawing a line from a geo-point to a site](docs/map-line.gif)
+
+*Line event: a line is drawn from the posted coordinates to the given site and stays visible for `LineDuration`.*
 
 ### Marker Event
 Marker Events can be created the same way as Line Events with the difference that the `site` is left empty.  A Marker Event will draw a circular pattern around the `latitude` and `longitude` selected.  The Marker will be visible for the `MarkerDuration` interval specified in the configuration.
@@ -30,8 +38,9 @@ Example CURL:
 curl -XPOST http://localhost:5000/api/event -H "content-type:application/json" -d '{"typeId":"event1","latitude":40.7608,"longitude":-111.8910}'
 ```
 
-Example Map:
-![Marker Event Map](https://github.com/michaellandi/eventmapr/raw/master/docs/map-marker.gif)
+![Animated map showing a circular marker around a geo-point](docs/map-marker.gif)
+
+*Marker event: a circle is drawn at the posted coordinates and stays visible for `MarkerDuration`.*
 
 ## API Reference
 
@@ -42,7 +51,7 @@ Example Map:
 | `GET`  | `/api/configuration` | Returns the current server configuration as JSON |
 
 ## Running from Source
-EventMapr can be run from source using the [dotnet core 2.2 sdk](https://dotnet.microsoft.com/download/dotnet-core/2.2):
+EventMapr targets `netcoreapp2.1`. Run it from source with the [.NET Core 2.1 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/2.1) (2.1.818, the version pinned in `global.json`):
 ```
 cd src/EventMapr
 dotnet run
@@ -58,7 +67,7 @@ docker run -d -e EVENTMAPR_CONFIG_PATH=/etc/eventmapr/eventmapr.json -v ~/eventm
 ```
 
 ## Configuration
-Many configuration options are available and can be overridden.  See the default configuration file hosted [here](https://github.com/michaellandi/eventmapr/blob/master/src/EventMapr/appsettings.json).
+Many configuration options are available and can be overridden.  See the default configuration file [src/EventMapr/appsettings.json](src/EventMapr/appsettings.json).
 
 *NOTE*: You will need to replace the `ApiKey` setting with your API key from Mapbox.
 ```
